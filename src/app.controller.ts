@@ -11,7 +11,7 @@ export class AppController {
 
   @Get('welcome')
   getWelcome(): string {
-    return 'Welcome!';
+    return 'Welcome home!';
   }
 
   @Get('welcomes')
