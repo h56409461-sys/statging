@@ -16,7 +16,7 @@ export class AppController {
 
   @Get('welcomes')
   getWelcomes(): string {
-    return 'ka ho rajau dsadcjbfhasjhfdbjhjhbjbhccs!';
+    return 'ka ho rajau dsadcjbsfdfdfhasjhfdbjhjhbjbhccs!';
   }
 
   // POST API - Insert record into external API
