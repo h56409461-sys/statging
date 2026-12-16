@@ -11,12 +11,12 @@ export class AppController {
 
   @Get('welcome')
   getWelcome(): string {
-    return 'Welcome home!';
+    return 'Welcome home. bankinf!';
   }
 
   @Get('welcomes')
   getWelcomes(): string {
-    return 'ka ho rajau!';
+    return 'ka ho rajau dsads!';
   }
 
   // POST API - Insert record into external API
