@@ -135,13 +135,22 @@ jobs:
           set -euo pipefail
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-            "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH'" <<'REMOTE'
+            "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH' '$PUBLIC_PATH'" <<'REMOTE'
           set -euo pipefail
           cd "$HOME/$1"
 
           mkdir -p storage/app/public storage/app/private storage/framework/cache/data \
             storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
           chmod -R u+rwX storage bootstrap/cache
+
+          if [ -f "$HOME/$2/.env" ]; then
+            if [ -f .env ]; then
+              echo 'Both app and public directories contain .env; refusing to overwrite either.'
+              exit 1
+            fi
+            mv "$HOME/$2/.env" .env
+            chmod 600 .env
+          fi
 
           if [ ! -f .env ]; then
             echo 'Create the server .env in the application directory outside public_html, then rerun.'
