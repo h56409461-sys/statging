@@ -23,7 +23,7 @@ jobs:
       SSH_HOST: 145.79.58.76
       SSH_PORT: '65002'
       SSH_USER: u900182324
-      APP_PATH: domains/ayanshmedical.in/test2
+      APP_PATH: domains/ayanshmedical.in/public_html/test2
       PUBLIC_PATH: domains/ayanshmedical.in/public_html/test2
 
     steps:
