@@ -24,8 +24,7 @@ jobs:
       SSH_PORT: '65002'
       SSH_USER: u900182324
       APP_PATH: domains/ayanshmedical.in/test2
-      PUBLIC_PATH: domains/ayanshmedical.in/public_html/test2
-      ASSET_URL: https://ayanshmedical.in/test2
+      PUBLIC_PATH: ${{ secrets.DEPLOY_PATH }}
 
     steps:
       - name: Checkout repository
@@ -43,13 +42,54 @@ jobs:
           test -f composer.lock
           test -f public/index.php
 
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY" || { echo "SSH_PRIVATE_KEY secret is empty."; exit 1; }
+          test -n "$PUBLIC_PATH" || { echo "DEPLOY_PATH secret is empty."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          for attempt in 1 2 3; do
+            if ssh-keyscan -T 10 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null && \
+              ssh-keygen -lf ~/.ssh/known_hosts | grep -qF 'SHA256:H5lYofKhBbh2FKzXdGwobqlG0OZQgmHTW7JvTp2yWb0'; then
+              chmod 600 ~/.ssh/known_hosts
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Host-key verification failed on attempt $attempt/3; retrying in 10 seconds."
+              sleep 10
+            fi
+          done
+          echo "Could not verify the SSH host key for $SSH_HOST." >&2
+          exit 1
+
+      - name: Verify SSH connection
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" \
+              -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+              "$SSH_USER@$SSH_HOST" true; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "SSH connection failed on attempt $attempt/3; retrying in 10 seconds."
+              sleep 10
+            fi
+          done
+          echo "Could not reach $SSH_HOST on port $SSH_PORT after 3 attempts." >&2
+          exit 1
+
       - name: Prepare public web root
         run: |
           set -euo pipefail
           rsync -a --safe-links --exclude='.env*' --exclude='storage' --exclude='hot' \
             "$RUNNER_TEMP/laravel/public/" "$RUNNER_TEMP/web/"
 
-          # Standard Laravel front controller, with the application outside public_html.
           cat > "$RUNNER_TEMP/web/index.php" <<'PHP'
           <?php
 
@@ -77,49 +117,15 @@ jobs:
           }
           PHP
 
-      - name: Configure SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          test -n "$SSH_PRIVATE_KEY" || { echo "HOSTINGER_SSH_KEY secret is empty."; exit 1; }
-          test -n "$SSH_KNOWN_HOSTS" || { echo "HOSTINGER_KNOWN_HOSTS secret is empty."; exit 1; }
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/hostinger_key
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/hostinger_key ~/.ssh/known_hosts
-
-      - name: Verify SSH connection
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
-              -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-              "$SSH_USER@$SSH_HOST" true; then
-              exit 0
-            fi
-
-            if [ "$attempt" -lt 3 ]; then
-              echo "SSH connection failed on attempt $attempt/3; retrying in 10 seconds."
-              sleep 10
-            fi
-          done
-
-          echo "Could not reach $SSH_HOST on port $SSH_PORT after 3 attempts." >&2
-          exit 1
-
       - name: Upload application outside public_html
         run: |
           set -euo pipefail
-          SSH_OPTS="ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20"
-
+          SSH_OPTS="ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
           $SSH_OPTS "$SSH_USER@$SSH_HOST" "mkdir -p '$APP_PATH' '$PUBLIC_PATH'"
 
           rsync -avz --safe-links \
             --exclude='.git/' --exclude='.github/' \
-            --include='/.env.example' --exclude='.env' --exclude='.env.*' \
+            --exclude='.env' --exclude='.env.*' \
             --exclude='node_modules/' --exclude='vendor/' \
             --exclude='/storage/' --exclude='/bootstrap/cache/' --exclude='/public/hot' \
             -e "$SSH_OPTS" "$RUNNER_TEMP/laravel/" "$SSH_USER@$SSH_HOST:$APP_PATH/"
@@ -127,8 +133,8 @@ jobs:
       - name: Install dependencies and prepare Laravel
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
             "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH'" <<'REMOTE'
           set -euo pipefail
           cd "$HOME/$1"
@@ -138,11 +144,10 @@ jobs:
           chmod -R u+rwX storage bootstrap/cache
 
           if [ ! -f .env ]; then
-            echo 'Create the server .env with correct database and application settings, then rerun.'
+            echo 'Create the server .env in the application directory outside public_html, then rerun.'
             exit 1
           fi
 
-          php -v
           if command -v composer2 >/dev/null 2>&1; then
             COMPOSER=composer2
           else
@@ -163,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           rsync -avz --safe-links --exclude='.env*' --exclude='storage' --exclude='hot' \
-            -e "ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20" \
+            -e "ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10" \
             "$RUNNER_TEMP/web/" "$SSH_USER@$SSH_HOST:$PUBLIC_PATH/"
 
           echo "Laravel deployed to https://ayanshmedical.in/test2/"
