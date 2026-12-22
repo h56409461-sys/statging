@@ -94,9 +94,21 @@ jobs:
       - name: Verify SSH connection
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
-            "$SSH_USER@$SSH_HOST" true
+          for attempt in 1 2 3; do
+            if ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
+              -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+              "$SSH_USER@$SSH_HOST" true; then
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              echo "SSH connection failed on attempt $attempt/3; retrying in 10 seconds."
+              sleep 10
+            fi
+          done
+
+          echo "Could not reach $SSH_HOST on port $SSH_PORT after 3 attempts." >&2
+          exit 1
 
       - name: Upload application outside public_html
         run: |
