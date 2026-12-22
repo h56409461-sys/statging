@@ -134,17 +134,18 @@ jobs:
 
           if [ -f "$HOME/$2/.env" ]; then
             if [ -f .env ]; then
-              echo 'Both app and public directories contain .env; refusing to overwrite either.'
-              exit 1
+              echo 'Keeping the private app .env and removing the public duplicate.'
+              rm "$HOME/$2/.env"
+            else
+              mv "$HOME/$2/.env" .env
             fi
-            mv "$HOME/$2/.env" .env
-            chmod 600 .env
           fi
 
           if [ ! -f .env ]; then
             echo 'Create the server .env in the application directory outside public_html, then rerun.'
             exit 1
           fi
+          chmod 600 .env
 
           if command -v composer2 >/dev/null 2>&1; then
             COMPOSER=composer2
