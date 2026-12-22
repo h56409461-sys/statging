@@ -43,27 +43,6 @@ jobs:
           test -f composer.lock
           test -f public/index.php
 
-      - name: Build frontend if needed
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Compile frontend assets
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/laravel"
-          if [ -f package.json ] && node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)'; then
-            if [ -f package-lock.json ]; then
-              npm ci
-            else
-              echo "No package-lock.json found; installing npm dependencies."
-              npm install
-            fi
-            npm run build
-          else
-            echo "No npm build script found; skipping frontend build."
-          fi
-
       - name: Prepare public web root
         run: |
           set -euo pipefail
@@ -76,7 +55,7 @@ jobs:
 
           define('LARAVEL_START', microtime(true));
 
-          $appRoot = dirname(__DIR__, 2) . '/test2-app';
+          $appRoot = dirname(__DIR__, 2) . '/test2';
 
           if (file_exists($maintenance = $appRoot . '/storage/framework/maintenance.php')) {
               require $maintenance;
@@ -104,16 +83,25 @@ jobs:
           SSH_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY" || { echo "HOSTINGER_SSH_KEY secret is empty."; exit 1; }
+          test -n "$SSH_KNOWN_HOSTS" || { echo "HOSTINGER_KNOWN_HOSTS secret is empty."; exit 1; }
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/hostinger_key
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/hostinger_key ~/.ssh/known_hosts
 
+      - name: Verify SSH connection
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            "$SSH_USER@$SSH_HOST" true
+
       - name: Upload application outside public_html
         run: |
           set -euo pipefail
-          SSH_OPTS="ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
+          SSH_OPTS="ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20"
 
           $SSH_OPTS "$SSH_USER@$SSH_HOST" "mkdir -p '$APP_PATH' '$PUBLIC_PATH'"
 
@@ -128,7 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
             "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH'" <<'REMOTE'
           set -euo pipefail
           cd "$HOME/$1"
@@ -163,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           rsync -avz --safe-links --exclude='.env*' --exclude='storage' --exclude='hot' \
-            -e "ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+            -e "ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20" \
             "$RUNNER_TEMP/web/" "$SSH_USER@$SSH_HOST:$PUBLIC_PATH/"
 
           echo "Laravel deployed to https://ayanshmedical.in/test2/"
