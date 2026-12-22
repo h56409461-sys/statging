@@ -52,20 +52,9 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-
-          for attempt in 1 2 3; do
-            if ssh-keyscan -T 10 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null && \
-              ssh-keygen -lf ~/.ssh/known_hosts | grep -qF 'SHA256:H5lYofKhBbh2FKzXdGwobqlG0OZQgmHTW7JvTp2yWb0'; then
-              chmod 600 ~/.ssh/known_hosts
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              echo "Host-key verification failed on attempt $attempt/3; retrying in 10 seconds."
-              sleep 10
-            fi
-          done
-          echo "Could not verify the SSH host key for $SSH_HOST." >&2
-          exit 1
+          printf '%s\n' '[145.79.58.76]:65002 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6/otDTqPPeSZJCAG62RIgMHMdmscmy+FeLKRZAIFCN' > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh-keygen -lf ~/.ssh/known_hosts | grep -qF 'SHA256:H5lYofKhBbh2FKzXdGwobqlG0OZQgmHTW7JvTp2yWb0'
 
       - name: Verify SSH connection
         run: |
