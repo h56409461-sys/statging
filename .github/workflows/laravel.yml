@@ -25,6 +25,7 @@ jobs:
       SSH_USER: u900182324
       APP_PATH: domains/ayanshmedical.in/public_html/test2
       PUBLIC_PATH: domains/ayanshmedical.in/public_html/test2
+      LEGACY_APP_PATH: domains/ayanshmedical.in/test2
 
     steps:
       - name: Checkout repository
@@ -128,7 +129,7 @@ jobs:
           set -euo pipefail
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-            "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH' '$PUBLIC_PATH'" <<'REMOTE'
+            "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH' '$PUBLIC_PATH' '$LEGACY_APP_PATH'" <<'REMOTE'
           set -euo pipefail
           cd "$HOME/$1"
 
@@ -136,7 +137,11 @@ jobs:
             storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
           chmod -R u+rwX storage bootstrap/cache
 
-          if [ "$1" != "$2" ] && [ -f "$HOME/$2/.env" ]; then
+          if [ "$1" = "$2" ]; then
+            if [ ! -f .env ] && [ -f "$HOME/$3/.env" ]; then
+              mv "$HOME/$3/.env" .env
+            fi
+          elif [ -f "$HOME/$2/.env" ]; then
             if [ -f .env ]; then
               echo 'Keeping the private app .env and removing the public duplicate.'
               rm "$HOME/$2/.env"
