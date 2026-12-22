@@ -5,6 +5,9 @@
 
     RewriteEngine On
 
+    # Keep Laravel internals and data files inaccessible when the app is in the web root.
+    RewriteRule ^(app|bootstrap|config|database|resources|routes|storage|tests|vendor)(/|$) - [F,L,NC]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
@@ -23,3 +26,11 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+<FilesMatch "^(artisan|composer\.(json|lock)|phpunit\.xml|.*\.(log|sqlite3?|sql))$">
+    Require all denied
+</FilesMatch>

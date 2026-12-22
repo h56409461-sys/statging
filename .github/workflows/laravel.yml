@@ -23,7 +23,7 @@ jobs:
       SSH_HOST: 145.79.58.76
       SSH_PORT: '65002'
       SSH_USER: u900182324
-      APP_PATH: domains/ayanshmedical.in/test2
+      APP_PATH: domains/ayanshmedical.in/public_html/test2
       PUBLIC_PATH: domains/ayanshmedical.in/public_html/test2
 
     steps:
@@ -41,6 +41,10 @@ jobs:
           test -f artisan
           test -f composer.lock
           test -f public/index.php
+          if [ "$APP_PATH" != "$PUBLIC_PATH" ]; then
+            echo "::error::APP_PATH and PUBLIC_PATH must match for this deployment."
+            exit 1
+          fi
 
       - name: Configure SSH
         env:
@@ -84,7 +88,7 @@ jobs:
 
           define('LARAVEL_START', microtime(true));
 
-          $appRoot = dirname(__DIR__, 2) . '/test2';
+          $appRoot = __DIR__;
 
           if (file_exists($maintenance = $appRoot . '/storage/framework/maintenance.php')) {
               require $maintenance;
@@ -106,7 +110,7 @@ jobs:
           }
           PHP
 
-      - name: Upload application outside public_html
+      - name: Upload Laravel application to public_html
         run: |
           set -euo pipefail
           SSH_OPTS="ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
@@ -132,7 +136,7 @@ jobs:
             storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
           chmod -R u+rwX storage bootstrap/cache
 
-          if [ -f "$HOME/$2/.env" ]; then
+          if [ "$1" != "$2" ] && [ -f "$HOME/$2/.env" ]; then
             if [ -f .env ]; then
               echo 'Keeping the private app .env and removing the public duplicate.'
               rm "$HOME/$2/.env"
@@ -142,7 +146,7 @@ jobs:
           fi
 
           if [ ! -f .env ]; then
-            echo 'Create the server .env in the application directory outside public_html, then rerun.'
+            echo 'Create the server .env in the Laravel application directory, then rerun.'
             exit 1
           fi
           chmod 600 .env
