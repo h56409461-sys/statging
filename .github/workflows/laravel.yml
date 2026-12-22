@@ -1,0 +1,76 @@
+name: Deploy to Hostinger
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hostinger-test2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      SSH_HOST: 145.79.58.76
+      SSH_PORT: '65002'
+      SSH_USER: u900182324
+      DEPLOY_PATH: domains/ayanshmedical.in/public_html/test2
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/hostinger_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/hostinger_key ~/.ssh/known_hosts
+
+      - name: Prepare deployment files
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/deploy"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/deploy"
+
+          # Laravel needs its public directory as the web root.
+          if [ -f "$RUNNER_TEMP/deploy/artisan" ]; then
+            echo "::error::Laravel detected. Use a Laravel-specific deployment with a separate public web root."
+            exit 1
+          fi
+
+      - name: Deploy files to Hostinger
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH'"
+
+          rsync -avz \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='node_modules/' \
+            --exclude='vendor/' \
+            -e "ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+            "$RUNNER_TEMP/deploy/" \
+            "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+
+          echo "Deployment completed successfully."
