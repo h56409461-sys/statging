@@ -163,11 +163,63 @@ jobs:
           fi
           "$COMPOSER" install --no-dev --prefer-dist --optimize-autoloader --no-interaction
 
+          php <<'PHP'
+          <?php
+
+          $envPath = '.env';
+          $lines = file($envPath, FILE_IGNORE_NEW_LINES);
+          $settings = ['APP_ENV' => 'production', 'APP_DEBUG' => 'false'];
+
+          foreach ($settings as $key => $value) {
+              $pattern = '/^\\s*' . preg_quote($key, '/') . '\\s*=/';
+              $found = false;
+
+              foreach ($lines as $index => $line) {
+                  if (preg_match($pattern, $line)) {
+                      $lines[$index] = $key . '=' . $value;
+                      $found = true;
+                      break;
+                  }
+              }
+
+              if (! $found) {
+                  $lines[] = $key . '=' . $value;
+              }
+          }
+
+          file_put_contents($envPath, implode(PHP_EOL, $lines) . PHP_EOL, LOCK_EX);
+          PHP
+          chmod 600 .env
+          php artisan config:clear
+
           if ! grep -Eq '^APP_KEY=.+$' .env || grep -Eq '^APP_KEY=[[:space:]]*$' .env; then
             php artisan key:generate --force
           fi
 
           php artisan config:clear
+          SQLITE_PATH="$(php -r '
+          require "vendor/autoload.php";
+          $app = require "bootstrap/app.php";
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          if (config("database.default") === "sqlite") {
+              $path = config("database.connections.sqlite.database");
+              if (is_string($path) && $path !== ":memory:") {
+                  echo $path;
+              }
+          }
+          ')"
+          if [ -n "$SQLITE_PATH" ] && [ "$SQLITE_PATH" != ':memory:' ]; then
+            case "$SQLITE_PATH" in
+              /*) ;;
+              *) SQLITE_PATH="$PWD/$SQLITE_PATH" ;;
+            esac
+            mkdir -p "$(dirname "$SQLITE_PATH")"
+            if [ ! -f "$SQLITE_PATH" ]; then
+              touch "$SQLITE_PATH"
+            fi
+            chmod 600 "$SQLITE_PATH"
+          fi
+          php artisan migrate --force
           php artisan route:clear
           php artisan view:clear
           REMOTE
