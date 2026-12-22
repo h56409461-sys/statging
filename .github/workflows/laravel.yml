@@ -1,4 +1,4 @@
-name: Deploy to Hostinger
+name: Deploy Laravel to Hostinger
 
 on:
   push:
@@ -17,13 +17,15 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     env:
       SSH_HOST: 145.79.58.76
       SSH_PORT: '65002'
       SSH_USER: u900182324
-      DEPLOY_PATH: domains/ayanshmedical.in/public_html/test2
+      APP_PATH: domains/ayanshmedical.in/test2-app
+      PUBLIC_PATH: domains/ayanshmedical.in/public_html/test2
+      ASSET_URL: https://ayanshmedical.in/test2
 
     steps:
       - name: Checkout repository
@@ -43,34 +45,122 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/hostinger_key ~/.ssh/known_hosts
 
-      - name: Prepare deployment files
+      - name: Prepare Laravel source
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/deploy"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/deploy"
+          mkdir -p "$RUNNER_TEMP/laravel" "$RUNNER_TEMP/web"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/laravel"
+          cd "$RUNNER_TEMP/laravel"
+          test -f artisan
+          test -f composer.lock
+          test -f public/index.php
 
-          # Laravel needs its public directory as the web root.
-          if [ -f "$RUNNER_TEMP/deploy/artisan" ]; then
-            echo "::error::Laravel detected. Use a Laravel-specific deployment with a separate public web root."
-            exit 1
+      - name: Build frontend if needed
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Compile frontend assets
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/laravel"
+          if [ -f package.json ] && node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)'; then
+            if [ ! -f package-lock.json ]; then
+              echo "::error::Commit package-lock.json before deploying a project with an npm build script."
+              exit 1
+            fi
+            npm ci
+            npm run build
           fi
 
-      - name: Deploy files to Hostinger
+      - name: Prepare public web root
+        run: |
+          set -euo pipefail
+          rsync -a --safe-links --exclude='.env*' --exclude='storage' --exclude='hot' \
+            "$RUNNER_TEMP/laravel/public/" "$RUNNER_TEMP/web/"
+
+          # Standard Laravel front controller, with the application outside public_html.
+          cat > "$RUNNER_TEMP/web/index.php" <<'PHP'
+          <?php
+
+          define('LARAVEL_START', microtime(true));
+
+          $appRoot = dirname(__DIR__, 2) . '/test2-app';
+
+          if (file_exists($maintenance = $appRoot . '/storage/framework/maintenance.php')) {
+              require $maintenance;
+          }
+
+          require $appRoot . '/vendor/autoload.php';
+          $app = require_once $appRoot . '/bootstrap/app.php';
+          $app->usePublicPath(__DIR__);
+
+          $request = Illuminate\Http\Request::capture();
+
+          if (method_exists($app, 'handleRequest')) {
+              $app->handleRequest($request);
+          } else {
+              $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+              $response = $kernel->handle($request);
+              $response->send();
+              $kernel->terminate($request, $response);
+          }
+          PHP
+
+      - name: Upload application outside public_html
+        run: |
+          set -euo pipefail
+          SSH_OPTS="ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
+
+          $SSH_OPTS "$SSH_USER@$SSH_HOST" "mkdir -p '$APP_PATH' '$PUBLIC_PATH'"
+
+          rsync -avz --safe-links \
+            --exclude='.git/' --exclude='.github/' \
+            --include='/.env.example' --exclude='.env' --exclude='.env.*' \
+            --exclude='node_modules/' --exclude='vendor/' \
+            --exclude='/storage/' --exclude='/bootstrap/cache/' --exclude='/public/hot' \
+            -e "$SSH_OPTS" "$RUNNER_TEMP/laravel/" "$SSH_USER@$SSH_HOST:$APP_PATH/"
+
+      - name: Install dependencies and prepare Laravel
         run: |
           set -euo pipefail
           ssh -i ~/.ssh/hostinger_key -p "$SSH_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH'"
+            "$SSH_USER@$SSH_HOST" "bash -s -- '$APP_PATH'" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
 
-          rsync -avz \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            --exclude='.env' \
-            --exclude='.env.*' \
-            --exclude='node_modules/' \
-            --exclude='vendor/' \
+          mkdir -p storage/app/public storage/app/private storage/framework/cache/data \
+            storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+          chmod -R u+rwX storage bootstrap/cache
+
+          if [ ! -f .env ]; then
+            echo 'Create the server .env with correct database and application settings, then rerun.'
+            exit 1
+          fi
+
+          php -v
+          if command -v composer2 >/dev/null 2>&1; then
+            COMPOSER=composer2
+          else
+            COMPOSER=composer
+          fi
+          "$COMPOSER" install --no-dev --prefer-dist --optimize-autoloader --no-interaction
+
+          if ! grep -Eq '^APP_KEY=.+$' .env || grep -Eq '^APP_KEY=[[:space:]]*$' .env; then
+            php artisan key:generate --force
+          fi
+
+          php artisan config:clear
+          php artisan route:clear
+          php artisan view:clear
+          REMOTE
+
+      - name: Publish Laravel public files
+        run: |
+          set -euo pipefail
+          rsync -avz --safe-links --exclude='.env*' --exclude='storage' --exclude='hot' \
             -e "ssh -i $HOME/.ssh/hostinger_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes" \
-            "$RUNNER_TEMP/deploy/" \
-            "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+            "$RUNNER_TEMP/web/" "$SSH_USER@$SSH_HOST:$PUBLIC_PATH/"
 
-          echo "Deployment completed successfully."
+          echo "Laravel deployed to https://ayanshmedical.in/test2/"
